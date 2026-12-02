@@ -4,14 +4,14 @@
 
 **面向高校后勤报修场景的全栈 Web / PWA 应用**
 
-三角色权限隔离 · 悲观行锁与持久化幂等 · 10 万级深分页 -68% · 零外依 EXIF 净化 · Docker 一键编排
+三角色权限隔离 · 悲观行锁与持久化幂等 · 零外依 EXIF 净化 · Docker 一键编排
 
 [![CI](https://github.com/lifuxiaojiedegou/FixCampus-Showcase/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lifuxiaojiedegou/FixCampus-Showcase/actions/workflows/ci.yml)
 [![Java 25 + Spring Boot 3.5](https://img.shields.io/badge/Backend-Java%2025%20%2B%20Spring%20Boot%203.5-6DB33F?logo=springboot&logoColor=white)](pom.xml)
 [![React 19 + PWA](https://img.shields.io/badge/Frontend-React%2019%20%2B%20TypeScript%20%2B%20PWA-61DAFB?logo=react&logoColor=black)](frontend/package.json)
-[![Tests](https://img.shields.io/badge/Tests-457%20Backend%20%2B%20160%20Frontend-2EA043)](.github/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/Tests-458%20Backend%20%2B%20160%20Frontend-2EA043)](.github/workflows/ci.yml)
 [![JaCoCo Line Coverage](https://img.shields.io/badge/JaCoCo%20Line-95.05%25-2EA043)](docs/se/03-TEST-PLAN-AND-REPORT.md)
-[![Deep Pagination](https://img.shields.io/badge/100K%20Deep%20Pagination-P95%20%E2%86%9368%25-2EA043)](docs/benchmark.md)
+[![历史本机基准](https://img.shields.io/badge/Historical%20100K%20Pagination-P95%20%E2%86%9368%25-2EA043)](docs/benchmark.md)
 [![Docker Compose](https://img.shields.io/badge/Deploy-Docker%20Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 
 [English](README.md) | **简体中文**
@@ -33,7 +33,7 @@ flowchart LR
     WEB["React 19 · TypeScript · 最小 PWA"] --> API["同源 REST /api/v1"]
     API --> SEC["Spring Security · Session · CSRF · Origin · 限流"]
     SEC --> READ["JDBC 只读路径 · 深分页 / 统计聚合 / 通知读取"]
-    SEC --> WRITE["JPA 事务写路径 · 行锁 / 幂等 / 同事务通知 / 附件校验"]
+    SEC --> WRITE["Spring 事务写路径 · JPA 工单与事件 / JDBC 幂等、通知与附件元数据"]
     READ --> DB[("MySQL 8.4 · Flyway V1~V6 六表")]
     WRITE --> DB
     WRITE --> FS[("托管附件目录 · PNG/JPEG 无 EXIF")]
@@ -51,8 +51,8 @@ flowchart LR
 | :--- | :--- | :--- |
 | **弱网重试导致重复建单** | 前端仅禁用按钮，网络超时重试仍写入脏数据 | 持久化 `Idempotency-Key` 唯一键与请求指纹校验，同键并发安全回放原工单，支持断网恢复与 401 草稿保留 |
 | **并发派单 / 撤销状态覆盖** | 普通读改写更新状态，无锁保护易互相覆盖 | 六状态单向机均在 `@Transactional` 中加 `PESSIMISTIC_WRITE` 悲观行锁与 `3s` 短锁超时（区分 `409` 状态冲突与 `503` 锁超时），并以 `@Transactional(MANDATORY)` 同事务写入幂等站内通知 |
-| **10 万级工单深分页性能退化** | 直接 `SELECT * ... LIMIT offset, 20` 触发海量回表 | 联合覆盖索引 + 延迟关联重构分页；隔离 MySQL 8.4 基准测试中，10 万条数据末页 **P95 由 123.02 ms 降至 39.88 ms（-68%）**（[基准报告](docs/benchmark.md)） |
-| **附件伪造、EXIF 泄露与孤儿文件** | 仅校验后缀名直接落盘，事务回滚后残留垃圾文件 | 纯 JDK `ImageIO` 校验 PNG/JPEG 魔数与像素上限，解码剥离 EXIF 重编码落盘；Linux POSIX `0700` 私有目录守卫 + 事务提交/回滚回调自动清理磁盘文件 |
+| **10 万级工单深分页性能退化** | 直接 `SELECT * ... LIMIT offset, 20` 触发海量回表 | 使用联合覆盖索引与延迟关联优化分页。MySQL 8.4 历史本机基准测得，10 万条工单的管理员无筛选末页 **P95 从 123.02 ms 降至 39.88 ms（-68%）**。 [基准报告](docs/benchmark.md) |
+| **附件伪造、EXIF 泄露与孤儿文件** | 仅校验后缀名直接落盘，事务回滚后残留垃圾文件 | 纯 JDK `ImageIO` 校验 PNG/JPEG 魔数与像素上限，解码剥离 EXIF 重编码落盘。Linux POSIX `0700` 私有目录守卫与事务提交/回滚回调负责文件保护和清理。64 MiB 配额按数据库登记的附件字节数计算。 |
 | **跨角色越权与资源枚举** | 仅前端隐藏菜单，改 URL ID 即可查看他人工单 | Spring Security 服务端 Session（`HttpOnly`/`SameSite=Lax`）、CSRF 与同源 `Origin` 校验、路由限流（`429`）；跨角色返回 `403`，越权访问他人工单/附件/通知统一返回 `404` |
 
 ---
@@ -88,11 +88,11 @@ flowchart LR
 | **数据库与迁移** | MySQL 8.4 · Flyway（`V1～V6` 六表模型，DDL 迁移账号与 DML 业务账号权限分离） |
 | **容器与代理** | Docker Compose 三容器编排（MySQL 8.4 + 非 root 后端容器 + Nginx 同源反代） |
 
-以下自动化门禁均在 [GitHub Actions CI](.github/workflows/ci.yml) 中持续强制执行：
+以下三项作业由当前工作流执行，触发条件包括以 `main` 为目标的 PR 和推送到 `main`。 [GitHub Actions CI](.github/workflows/ci.yml)
 
 | CI 作业 | 验证范围 | 实测结果 |
 | :--- | :--- | :--- |
-| **`Maven / MySQL`** | JDK 25 + 隔离 MySQL 8.4.11 容器全量单元/集成测试与 JaCoCo 覆盖率 | **457 / 457 通过**；行覆盖 **95.05%**（`1595/1678`） |
+| **`Maven / MySQL`** | JDK 25 + 隔离 MySQL 8.4.11 容器全量单元/集成测试与 JaCoCo 覆盖率 | **458 / 458 通过**；行覆盖 **95.05%**（`1595/1678`） |
 | **`Frontend / Checks`** | TypeScript 严格检查、ESLint（0 warnings）、Prettier、Vitest、静态禁外网校验与生产构建 | **160 / 160 通过**（0 错误 / 0 告警） |
 | **`Docker / Compose Smoke`** | 三容器构建、健康检查、学生登录、幂等建单、真实 PNG 附件落盘与管理员统计聚合 | **全链路端到端通过** |
 
@@ -103,11 +103,14 @@ flowchart LR
 ### 方式一：Docker Compose 一键启动（跨平台推荐，无需本机安装 JDK / Node / MySQL）
 
 ```bash
-cp .env.example .env    # 将 .env 中的 REPLACE_WITH_* 替换为自定义本机密码（8～64 字符，三个演示账号密码须互不相同）
+cp .env.example .env    # 按下方规则替换 .env 中的所有 REPLACE_WITH_* 占位值。
 docker compose up --build
 ```
 
-等待容器就绪后访问 `http://127.0.0.1:5173/app/`，即可使用预置三角色账号（`student01` / `admin01` / `worker01`）与 `.env` 中设置的密码体验完整业务。停止并清空演示数据：`docker compose down -v`。
+- MySQL 初始化脚本会拒绝 `FIXCAMPUS_DB_PASSWORD` 和 `FIXCAMPUS_MIGRATION_PASSWORD` 中的单引号（`'`）和反斜杠（`\`）。 [`docker/mysql-init/01-init.sh`](docker/mysql-init/01-init.sh)
+- `student01`、`admin01`、`worker01` 三个演示账号的密码各为 8～64 个字符，且必须互不相同。
+
+等待容器就绪后访问 `http://127.0.0.1:5173/app/`，使用任一演示账号和 `.env` 中设置的密码登录。停止并清空演示数据：`docker compose down -v`。
 
 ### 方式二：本机原生运行 / 纯前端 Mock
 
