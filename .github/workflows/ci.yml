@@ -345,21 +345,40 @@ jobs:
           trap 'docker compose down -v || true; rm -f .env' EXIT
           docker compose up -d --build --wait
           STU_PW="$stu_pw" ADM_PW="$adm_pw" python3 - <<'PY'
-          import http.cookiejar, json, os, struct, urllib.request, uuid, zlib
+          import http.cookiejar, json, os, struct, time, urllib.error, urllib.request, uuid, zlib
           base = "http://127.0.0.1:5173"
-          with urllib.request.urlopen(base + "/app/") as r:
-              assert r.status == 200 and '<div id="root"' in r.read().decode()
+          def wait_for_http(probe, deadline):
+              last_error = None
+              while (remaining := deadline - time.monotonic()) > 0:
+                  try:
+                      return probe(min(3, remaining))
+                  except (urllib.error.URLError, ConnectionError, TimeoutError) as error:
+                      if isinstance(error, urllib.error.HTTPError):
+                          if error.code not in (502, 503, 504):
+                              raise
+                          error.close()
+                      elif isinstance(error, urllib.error.URLError):
+                          if not isinstance(error.reason, (ConnectionError, TimeoutError)):
+                              raise
+                      last_error = error
+                  time.sleep(max(0, min(1, deadline - time.monotonic())))
+              raise TimeoutError("HTTP readiness checks exceeded 30 seconds") from last_error
+          def check_app(timeout):
+              with urllib.request.urlopen(base + "/app/", timeout=timeout) as r:
+                  assert r.status == 200 and '<div id="root"' in r.read().decode()
           cj = http.cookiejar.CookieJar()
           op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
-          def api(method, path, payload=None, csrf=None, idem=None):
+          def api(method, path, payload=None, csrf=None, idem=None, *, timeout=None):
               data = json.dumps(payload).encode() if payload is not None else None
               headers = {"Origin": base}
               if data is not None: headers["Content-Type"] = "application/json"
               if csrf: headers[csrf[0]] = csrf[1]
               if idem: headers["Idempotency-Key"] = idem
-              with op.open(urllib.request.Request(base + path, data=data, method=method, headers=headers)) as r:
+              with op.open(urllib.request.Request(base + path, data=data, method=method, headers=headers), timeout=timeout) as r:
                   return r.status, json.loads(r.read().decode())
-          _, c = api("GET", "/api/v1/auth/csrf")
+          readiness_deadline = time.monotonic() + 30
+          wait_for_http(check_app, readiness_deadline)
+          _, c = wait_for_http(lambda timeout: api("GET", "/api/v1/auth/csrf", timeout=timeout), readiness_deadline)
           st, me = api("POST", "/api/v1/auth/login", {"username": "student01", "password": os.environ["STU_PW"]}, csrf=(c["headerName"], c["token"]))
           assert st == 200 and me["role"] == "STUDENT"
           _, c = api("GET", "/api/v1/auth/csrf")

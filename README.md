@@ -4,14 +4,14 @@
 
 **Full-Stack Campus Repair Management Platform (Web / PWA)**
 
-3-Role Access Isolation · Pessimistic Row Locking & Persistent Idempotency · 100K Deep-Pagination -68% · Zero-Dep EXIF Stripping · Docker Compose
+3-Role Access Isolation · Pessimistic Row Locking & Persistent Idempotency · Zero-Dep EXIF Stripping · Docker Compose
 
 [![CI](https://github.com/lifuxiaojiedegou/FixCampus-Showcase/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lifuxiaojiedegou/FixCampus-Showcase/actions/workflows/ci.yml)
 [![Java 25 + Spring Boot 3.5](https://img.shields.io/badge/Backend-Java%2025%20%2B%20Spring%20Boot%203.5-6DB33F?logo=springboot&logoColor=white)](pom.xml)
 [![React 19 + PWA](https://img.shields.io/badge/Frontend-React%2019%20%2B%20TypeScript%20%2B%20PWA-61DAFB?logo=react&logoColor=black)](frontend/package.json)
-[![Tests](https://img.shields.io/badge/Tests-457%20Backend%20%2B%20160%20Frontend-2EA043)](.github/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/Tests-458%20Backend%20%2B%20160%20Frontend-2EA043)](.github/workflows/ci.yml)
 [![JaCoCo Line Coverage](https://img.shields.io/badge/JaCoCo%20Line-95.05%25-2EA043)](docs/se/03-TEST-PLAN-AND-REPORT.md)
-[![Deep Pagination](https://img.shields.io/badge/100K%20Deep%20Pagination-P95%20%E2%86%9368%25-2EA043)](docs/benchmark.md)
+[![Historical Local Benchmark](https://img.shields.io/badge/Historical%20100K%20Pagination-P95%20%E2%86%9368%25-2EA043)](docs/benchmark.md)
 [![Docker Compose](https://img.shields.io/badge/Deploy-Docker%20Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 
 **English** | [简体中文](README.zh-CN.md)
@@ -33,7 +33,7 @@ flowchart LR
     WEB["React 19 · TypeScript · Minimal PWA"] --> API["Same-Origin REST /api/v1"]
     API --> SEC["Spring Security · Session · CSRF · Origin · Rate Limit"]
     SEC --> READ["JDBC Read Path · Deep Pagination / Analytics / Notifications"]
-    SEC --> WRITE["JPA Tx Write Path · Row Lock / Idempotency / Tx Notifications / Attachments"]
+    SEC --> WRITE["Spring Transactional Write Path · JPA Orders & Events / JDBC Idempotency, Notifications & Attachment Metadata"]
     READ --> DB[("MySQL 8.4 · Flyway V1–V6 Schema")]
     WRITE --> DB
     WRITE --> FS[("Managed Attachment Dir · EXIF-Stripped PNG/JPEG")]
@@ -51,8 +51,8 @@ Rather than stopping at basic CRUD, FixCampus addresses five common production f
 | :--- | :--- | :--- |
 | **Duplicate orders on flaky retries** | Disables submit button in UI only; network retry creates duplicates | Persistent `Idempotency-Key` unique constraint + request fingerprint verification; safely replays the original order and preserves unsaved drafts on `401` |
 | **Concurrent assign / cancel races** | Plain read-modify-write updates overwrite state silently | Strict 6-state machine protected by `@Transactional` + `PESSIMISTIC_WRITE` row locks and `3s` lock timeout (mapping `409` state conflict vs. `503` lock timeout), plus `@Transactional(MANDATORY)` idempotent notifications |
-| **Deep-offset pagination slowdown** | `SELECT * ... LIMIT offset, 20` causes massive clustered-index lookups | Composite covering index + deferred join refactoring; isolated MySQL 8.4 100K-row benchmark cut last-page **P95 latency from 123.02 ms to 39.88 ms (-68%)** ([Benchmark Report](docs/benchmark.md)) |
-| **Spoofed uploads, EXIF leaks & orphan files** | Checks file extension only; leaves orphan files on DB rollback | Pure-JDK `ImageIO` magic-byte & pixel-bound validation, decode + EXIF-stripped re-encoding, Linux POSIX `0700` directory guard, and transaction commit/rollback cleanup callbacks |
+| **Deep-offset pagination slowdown** | `SELECT * ... LIMIT offset, 20` causes massive clustered-index lookups | A composite covering index and deferred join reduced P95 latency (**123.02 ms → 39.88 ms (-68%)**) for the unfiltered admin last page on 100K orders in a [historical local MySQL 8.4 benchmark](docs/benchmark.md). |
+| **Spoofed uploads, EXIF leaks & orphan files** | Checks file extension only; leaves orphan files on DB rollback | Pure-JDK `ImageIO` magic-byte & pixel-bound validation, decode + EXIF-stripped re-encoding, Linux POSIX `0700` directory guard, and transaction commit/rollback cleanup callbacks. The 64 MiB quota tracks DB-registered attachment bytes. |
 | **Cross-role IDOR & resource enumeration** | Hides UI buttons only; modifying URL IDs leaks other users' data | Spring Security server-side sessions (`HttpOnly`/`SameSite=Lax`), CSRF & `Origin` checks, per-route rate limiting (`429`), `403` for cross-role routes, and unified `404` anti-enumeration for unauthorized orders/attachments/notifications |
 
 ---
@@ -88,11 +88,11 @@ Captured from a clean isolated MySQL 8.4 + React production build environment (s
 | **Database & Migrations** | MySQL 8.4 · Flyway (`V1–V6` 6-table schema with separated DDL migration and DML application accounts) |
 | **Container & Proxy** | 3-service Docker Compose stack (MySQL 8.4 + non-root Java backend + Nginx same-origin reverse proxy) |
 
-All verification gates run automatically on every PR and push to `main` via [GitHub Actions CI](.github/workflows/ci.yml):
+The three jobs below run on pull requests targeting `main` and pushes to `main` via the current [GitHub Actions CI workflow](.github/workflows/ci.yml).
 
 | CI Job | Scope | Verified Result |
 | :--- | :--- | :--- |
-| **`Maven / MySQL`** | Full unit & integration suite on JDK 25 + isolated MySQL 8.4.11 container with JaCoCo coverage | **457 / 457 passed**; **95.05%** line coverage (`1595/1678`) |
+| **`Maven / MySQL`** | Full unit & integration suite on JDK 25 + isolated MySQL 8.4.11 container with JaCoCo coverage | **458 / 458 passed**; **95.05%** line coverage (`1595/1678`) |
 | **`Frontend / Checks`** | Strict TypeScript, ESLint (0 warnings), Prettier, Vitest, static no-external-origin check, production build | **160 / 160 passed** (0 errors / 0 warnings) |
 | **`Docker / Compose Smoke`** | 3-container build, health checks, login, idempotent order creation, live PNG attachment upload, admin analytics | **End-to-end passed** |
 
@@ -103,11 +103,14 @@ All verification gates run automatically on every PR and push to `main` via [Git
 ### Option 1: Docker Compose One-Command Stack (Recommended — no local JDK / Node / MySQL needed)
 
 ```bash
-cp .env.example .env    # Replace all REPLACE_WITH_* placeholders with local passwords (8–64 chars; the 3 demo account passwords must be distinct)
+cp .env.example .env    # Replace all REPLACE_WITH_* placeholders using the password rules below.
 docker compose up --build
 ```
 
-Once healthy, open `http://127.0.0.1:5173/app/` and sign in with the seeded accounts (`student01` / `admin01` / `worker01`) using the passwords configured in `.env`. To stop and wipe demo volumes: `docker compose down -v`.
+- The MySQL init script rejects single quotes (`'`) and backslashes (`\`) in `FIXCAMPUS_DB_PASSWORD` and `FIXCAMPUS_MIGRATION_PASSWORD`. [`docker/mysql-init/01-init.sh`](docker/mysql-init/01-init.sh)
+- Passwords for `student01`, `admin01`, and `worker01` must each be 8–64 characters long and mutually distinct.
+
+Once healthy, open `http://127.0.0.1:5173/app/` and sign in with a seeded demo account using the password configured in `.env`. To stop and wipe demo volumes: `docker compose down -v`.
 
 ### Option 2: Native Local Run / Offline Frontend Mock
 

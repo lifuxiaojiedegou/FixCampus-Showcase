@@ -14,6 +14,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -71,6 +72,7 @@ public class StudentOrders {
             return MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray());
         } catch (java.io.IOException | java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }
+    @Transactional(readOnly = true)
     public Map<String, Object> list(CampusPrincipal actor, int page, int size, String sort, OrderFilterForm filter) {
         // Existing service performs the authoritative role check; SQL keeps ownership in the database.
         orders.countAwaitingConfirmation(actor);
