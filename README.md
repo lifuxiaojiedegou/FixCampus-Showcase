@@ -1,93 +1,125 @@
-# FixCampus · 校园报修管理平台
+<div align="center">
+
+# FixCampus
+
+**Full-Stack Campus Repair Management Platform (Web / PWA)**
+
+3-Role Access Isolation · Pessimistic Row Locking & Persistent Idempotency · 100K Deep-Pagination -68% · Zero-Dep EXIF Stripping · Docker Compose
 
 [![CI](https://github.com/lifuxiaojiedegou/FixCampus-Showcase/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lifuxiaojiedegou/FixCampus-Showcase/actions/workflows/ci.yml)
+[![Java 25 + Spring Boot 3.5](https://img.shields.io/badge/Backend-Java%2025%20%2B%20Spring%20Boot%203.5-6DB33F?logo=springboot&logoColor=white)](pom.xml)
+[![React 19 + PWA](https://img.shields.io/badge/Frontend-React%2019%20%2B%20TypeScript%20%2B%20PWA-61DAFB?logo=react&logoColor=black)](frontend/package.json)
+[![Tests](https://img.shields.io/badge/Tests-457%20Backend%20%2B%20160%20Frontend-2EA043)](.github/workflows/ci.yml)
+[![JaCoCo Line Coverage](https://img.shields.io/badge/JaCoCo%20Line-95.05%25-2EA043)](docs/se/03-TEST-PLAN-AND-REPORT.md)
+[![Deep Pagination](https://img.shields.io/badge/100K%20Deep%20Pagination-P95%20%E2%86%9368%25-2EA043)](docs/benchmark.md)
+[![Docker Compose](https://img.shields.io/badge/Deploy-Docker%20Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 
-面向高校后勤报修场景的全栈 Web/PWA 应用，支持**学生提交报修与传图 → 管理员统计与派单 → 维修人员接单处理与传完工照 → 学生收到站内通知并确认完成**的三角色完整闭环。
+**English** | [简体中文](README.zh-CN.md)
 
-[系统架构](#系统架构) · [界面预览](#界面预览) · [核心特性](#核心特性) · [技术栈与验证](#技术栈与验证) · [本地运行](#本地运行) · [项目文档](#项目文档)
+[Architecture](#system-architecture) · [Engineering Highlights](#why-this-design) · [UI Previews](#ui-previews) · [Tech Stack & CI](#tech-stack-and-verification) · [Quick Start](#quick-start) · [Documentation](#documentation)
+
+</div>
 
 ---
 
-## 系统架构
+> **Overview**: An end-to-end campus facility repair workflow platform supporting **Student submission & photo upload → Admin triage, analytics & assignment → Worker repair & completion photo → Student in-app notification & confirmation**, built with strict concurrency control, reproducible SQL performance tuning, defense-in-depth security, transactional file storage, and 3-job automated CI.
+
+---
+
+## System Architecture
 
 ```mermaid
 flowchart LR
-    WEB["React 19 · TypeScript · 最小 PWA"] --> API["同源 REST /api/v1"]
-    API --> SEC["Spring Security · Session · CSRF · Origin · 限流"]
-    SEC --> READ["JDBC 只读路径 · 深分页 / 统计聚合 / 通知读取"]
-    SEC --> WRITE["JPA 事务写路径 · 行锁 / 幂等 / 同事务通知 / 附件校验"]
-    READ --> DB[("MySQL 8.4 · Flyway V1~V6 六表")]
+    WEB["React 19 · TypeScript · Minimal PWA"] --> API["Same-Origin REST /api/v1"]
+    API --> SEC["Spring Security · Session · CSRF · Origin · Rate Limit"]
+    SEC --> READ["JDBC Read Path · Deep Pagination / Analytics / Notifications"]
+    SEC --> WRITE["JPA Tx Write Path · Row Lock / Idempotency / Tx Notifications / Attachments"]
+    READ --> DB[("MySQL 8.4 · Flyway V1–V6 Schema")]
     WRITE --> DB
-    WRITE --> FS[("托管附件目录 · PNG/JPEG 无 EXIF")]
+    WRITE --> FS[("Managed Attachment Dir · EXIF-Stripped PNG/JPEG")]
 ```
 
-> 完整分层架构图、三角色状态机与关键时序图见 [系统架构图与时序图](docs/portfolio/SYSTEM-DIAGRAMS.md)。
+> Full layered architecture, 3-role state machine, and sequence diagrams: [SYSTEM-DIAGRAMS.md](docs/portfolio/SYSTEM-DIAGRAMS.md).
 
 ---
 
-## 界面预览
+## Why This Design?
 
-以下截图采自本机隔离 MySQL 8.4 + React 生产构建运行环境（账号与工单均为测试数据）：
+Rather than stopping at basic CRUD, FixCampus addresses five common production failure modes with verifiable implementations:
 
-| 统一登录入口 | 学生新建报修单 |
-| --- | --- |
-| ![统一登录入口](docs/portfolio/screenshots/web-login.png) | ![学生新建报修表单](docs/portfolio/screenshots/web-student-create-order.png) |
-
-| 管理员多状态工单工作台 | 学生站内通知中心与未读角标 |
-| --- | --- |
-| ![管理员工单列表工作台](docs/portfolio/screenshots/web-admin-workbench.png) | ![学生站内通知中心与未读角标](docs/portfolio/screenshots/web-student-notifications.png) |
-
-| 学生工单详情与故障图片附件 | 维修人员完工结果与双角色附件 |
-| --- | --- |
-| ![学生工单详情与故障图片附件](docs/portfolio/screenshots/web-student-order-attachment.png) | ![维修人员完工结果与双角色附件](docs/portfolio/screenshots/web-worker-repair-attachment.png) |
-
-### 管理员统计概览与两类独立耗时
-
-![管理员统计概览与状态分类分布](docs/portfolio/screenshots/web-admin-statistics.png)
+| Production Failure Mode | Typical CRUD Demo | FixCampus Implementation & Verified Result |
+| :--- | :--- | :--- |
+| **Duplicate orders on flaky retries** | Disables submit button in UI only; network retry creates duplicates | Persistent `Idempotency-Key` unique constraint + request fingerprint verification; safely replays the original order and preserves unsaved drafts on `401` |
+| **Concurrent assign / cancel races** | Plain read-modify-write updates overwrite state silently | Strict 6-state machine protected by `@Transactional` + `PESSIMISTIC_WRITE` row locks and `3s` lock timeout (mapping `409` state conflict vs. `503` lock timeout), plus `@Transactional(MANDATORY)` idempotent notifications |
+| **Deep-offset pagination slowdown** | `SELECT * ... LIMIT offset, 20` causes massive clustered-index lookups | Composite covering index + deferred join refactoring; isolated MySQL 8.4 100K-row benchmark cut last-page **P95 latency from 123.02 ms to 39.88 ms (-68%)** ([Benchmark Report](docs/benchmark.md)) |
+| **Spoofed uploads, EXIF leaks & orphan files** | Checks file extension only; leaves orphan files on DB rollback | Pure-JDK `ImageIO` magic-byte & pixel-bound validation, decode + EXIF-stripped re-encoding, Linux POSIX `0700` directory guard, and transaction commit/rollback cleanup callbacks |
+| **Cross-role IDOR & resource enumeration** | Hides UI buttons only; modifying URL IDs leaks other users' data | Spring Security server-side sessions (`HttpOnly`/`SameSite=Lax`), CSRF & `Origin` checks, per-route rate limiting (`429`), `403` for cross-role routes, and unified `404` anti-enumeration for unauthorized orders/attachments/notifications |
 
 ---
 
-## 核心特性
+## UI Previews
 
-- **三角色权限隔离与会话防护**：基于 Spring Security 服务端 Session、`HttpOnly` / `SameSite=Lax` Cookie、CSRF 与同源 `Origin` 校验，并内置登录与业务写路由限流（`429`）；跨角色访问返回 `403`，越权访问他人工单、附件或通知统一返回 `404`。
-- **并发状态机与持久化幂等**：六状态单向流转（`PENDING_ASSIGNMENT → PENDING_REPAIR → IN_PROGRESS → PENDING_CONFIRMATION → COMPLETED` 及待分配 `CANCELLED`）均在 `@Transactional` 中以 `PESSIMISTIC_WRITE` 悲观行锁保护（`innodb_lock_wait_timeout = 3s`，锁超时返回 `503`，状态冲突返回 `409`）；新建报修支持 `Idempotency-Key` 持久化去重与断网安全恢复。
-- **零外部依赖图片附件安全处理**：纯 JDK `ImageIO` 校验 PNG/JPEG 魔数与宽高/总像素上限，解码后剥离 EXIF 重编码落盘；结合写串行化与行锁管控单工单张数与全局配额，事务提交/回滚回调自动清理磁盘文件。
-- **同事务站内通知与管理员统计**：工单状态变更同事务写入带确定性幂等键的 `notifications`，前端提供未读角标与 30 秒轮询；管理员统计面板通过只读 SQL 聚合输出状态/分类分布、7/14/30 天趋势及「提交 → 维修完工」「提交 → 学生确认」两类独立耗时。
-- **深分页优化与最小 PWA 应用壳**：10 万条工单末页延迟关联优化使 P95 由 **123.02 ms 降至 39.88 ms**（[性能基准](docs/benchmark.md)）；Service Worker 仅预缓存静态应用壳，业务 API 始终走网络，避免跨账号数据残留。
+Captured from a clean isolated MySQL 8.4 + React production build environment (synthetic demo accounts & orders):
 
----
-
-## 技术栈与验证
-
-| 层级 | 技术选型 |
+| Unified Login | Student Order Creation |
 | --- | --- |
-| 前端 | React 19 · TypeScript · Vite · CSS Modules · PWA (Service Worker / Manifest) |
-| 后端 | Java 25 · Spring Boot 3.5 · Spring Security · Spring Data JPA / JDBC |
-| 数据库与迁移 | MySQL 8.4 · Flyway (`V1～V6` 六表模型) |
-| 自动化测试与 CI | GitHub Actions（隔离 MySQL 8.4 容器后端 **457 项测试** + JaCoCo 覆盖率；前端 **160 项 Vitest** + TS + ESLint + Prettier + 构建，见 [CI 工作流](.github/workflows/ci.yml)） |
+| ![Unified Login](docs/portfolio/screenshots/web-login.png) | ![Student Order Creation](docs/portfolio/screenshots/web-student-create-order.png) |
+
+| Admin Multi-Status Workbench | Student Notification Center |
+| --- | --- |
+| ![Admin Workbench](docs/portfolio/screenshots/web-admin-workbench.png) | ![Student Notifications](docs/portfolio/screenshots/web-student-notifications.png) |
+
+| Student Order Detail & Attachment | Worker Repair Result & Dual Attachments |
+| --- | --- |
+| ![Student Order Attachment](docs/portfolio/screenshots/web-student-order-attachment.png) | ![Worker Repair Attachment](docs/portfolio/screenshots/web-worker-repair-attachment.png) |
+
+### Admin Operations Analytics & Dual Resolution-Time Metrics
+
+![Admin Statistics Dashboard](docs/portfolio/screenshots/web-admin-statistics.png)
 
 ---
 
-## 本地运行
+## Tech Stack and Verification
 
-### 方式一：Docker Compose 一键启动（跨平台推荐，无需本机安装 JDK / Node / MySQL）
+| Layer | Technology & Engineering Choices |
+| :--- | :--- |
+| **Frontend** | React 19 · TypeScript · Vite · CSS Modules · Minimal PWA (Service Worker precaches static app shell only; API requests remain network-only) |
+| **Backend** | Java 25 · Spring Boot 3.5 · Spring Security · Spring Data JPA / JDBC · Pure-JDK `ImageIO` |
+| **Database & Migrations** | MySQL 8.4 · Flyway (`V1–V6` 6-table schema with separated DDL migration and DML application accounts) |
+| **Container & Proxy** | 3-service Docker Compose stack (MySQL 8.4 + non-root Java backend + Nginx same-origin reverse proxy) |
+
+All verification gates run automatically on every PR and push to `main` via [GitHub Actions CI](.github/workflows/ci.yml):
+
+| CI Job | Scope | Verified Result |
+| :--- | :--- | :--- |
+| **`Maven / MySQL`** | Full unit & integration suite on JDK 25 + isolated MySQL 8.4.11 container with JaCoCo coverage | **457 / 457 passed**; **95.05%** line coverage (`1595/1678`) |
+| **`Frontend / Checks`** | Strict TypeScript, ESLint (0 warnings), Prettier, Vitest, static no-external-origin check, production build | **160 / 160 passed** (0 errors / 0 warnings) |
+| **`Docker / Compose Smoke`** | 3-container build, health checks, login, idempotent order creation, live PNG attachment upload, admin analytics | **End-to-end passed** |
+
+---
+
+## Quick Start
+
+### Option 1: Docker Compose One-Command Stack (Recommended — no local JDK / Node / MySQL needed)
 
 ```bash
-cp .env.example .env    # 将 .env 中的 REPLACE_WITH_* 替换为自定义本机密码（8～64 字符，三个演示账号密码须互不相同）
+cp .env.example .env    # Replace all REPLACE_WITH_* placeholders with local passwords (8–64 chars; the 3 demo account passwords must be distinct)
 docker compose up --build
 ```
 
-等待容器就绪后访问 `http://127.0.0.1:5173/app/`，即可使用预置三角色账号（`student01` / `admin01` / `worker01`）与 `.env` 中设置的密码体验完整业务。停止并清空演示数据：`docker compose down -v`。
+Once healthy, open `http://127.0.0.1:5173/app/` and sign in with the seeded accounts (`student01` / `admin01` / `worker01`) using the passwords configured in `.env`. To stop and wipe demo volumes: `docker compose down -v`.
 
-### 方式二：本机原生运行 / 纯前端 Mock
+### Option 2: Native Local Run / Offline Frontend Mock
 
-- **本机完整全栈运行（JDK 25 + Node 24 + MySQL 8.4）**：详见 [Web/PWA 启动与接口指南](docs/portfolio/WEB-DEMO.md)（支持 `scripts/run-web-slice.ps1` 自动执行 Flyway `V1～V6` 与预置演示账号初始化）。
-- **离线纯前端预览（无需数据库）**：进入 `frontend/` 执行 `npm ci --ignore-scripts --no-audit --no-fund` 后运行 `npm run dev:mock`。
+- **Full local stack (JDK 25 + Node 24 + MySQL 8.4)**: See [WEB-DEMO.md](docs/portfolio/WEB-DEMO.md) (`scripts/run-web-slice.ps1` runs Flyway `V1–V6` and demo seeding automatically).
+- **Offline frontend preview (no DB required)**: In `frontend/`, run `npm ci --ignore-scripts --no-audit --no-fund` then `npm run dev:mock`.
 
 ---
 
-## 项目文档
+## Documentation
 
-- **架构与设计**：[系统架构与六表数据模型](docs/technical/ARCHITECTURE.md) · [系统架构图与时序图](docs/portfolio/SYSTEM-DIAGRAMS.md) · [工程设计说明](docs/portfolio/ENGINEERING-STORY.md) · [实现与测试索引](docs/technical/IMPLEMENTATION.md) · [深分页性能基准](docs/benchmark.md)
-- **软件工程文档**：[需求规格说明书](docs/se/01-REQUIREMENTS-SPECIFICATION.md) · [概要与详细设计](docs/se/02-SYSTEM-AND-DATABASE-DESIGN.md) · [测试计划与报告](docs/se/03-TEST-PLAN-AND-REPORT.md) · [用户与部署手册](docs/se/04-USER-AND-DEPLOYMENT-MANUAL.md) · [开发过程与迭代总结](docs/se/05-DEVELOPMENT-PROCESS-AND-ITERATION-LOG.md)
-- **运行与许可**：[本地运行与全量测试指南](docs/technical/LOCAL-RUN.md) · [前端说明](frontend/README.md) · [第三方许可](docs/technical/THIRD-PARTY.md)
+*(Technical and software engineering docs in `docs/` are written in Chinese for the original course deliverable.)*
+
+- **Architecture & Benchmarks**: [ARCHITECTURE.md](docs/technical/ARCHITECTURE.md) · [SYSTEM-DIAGRAMS.md](docs/portfolio/SYSTEM-DIAGRAMS.md) · [ENGINEERING-STORY.md](docs/portfolio/ENGINEERING-STORY.md) · [IMPLEMENTATION.md](docs/technical/IMPLEMENTATION.md) · [benchmark.md](docs/benchmark.md)
+- **Software Engineering Suite**: [01-SRS](docs/se/01-REQUIREMENTS-SPECIFICATION.md) · [02-Design](docs/se/02-SYSTEM-AND-DATABASE-DESIGN.md) · [03-Test Report](docs/se/03-TEST-PLAN-AND-REPORT.md) · [04-Deployment Manual](docs/se/04-USER-AND-DEPLOYMENT-MANUAL.md) · [05-Iteration Log](docs/se/05-DEVELOPMENT-PROCESS-AND-ITERATION-LOG.md)
+- **Operations & Licenses**: [LOCAL-RUN.md](docs/technical/LOCAL-RUN.md) · [frontend/README.md](frontend/README.md) · [THIRD-PARTY.md](docs/technical/THIRD-PARTY.md)
