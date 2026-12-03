@@ -9,8 +9,8 @@
 [![CI](https://github.com/lifuxiaojiedegou/FixCampus-Showcase/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lifuxiaojiedegou/FixCampus-Showcase/actions/workflows/ci.yml)
 [![Java 25 + Spring Boot 3.5](https://img.shields.io/badge/Backend-Java%2025%20%2B%20Spring%20Boot%203.5-6DB33F?logo=springboot&logoColor=white)](pom.xml)
 [![React 19 + PWA](https://img.shields.io/badge/Frontend-React%2019%20%2B%20TypeScript%20%2B%20PWA-61DAFB?logo=react&logoColor=black)](frontend/package.json)
-[![Tests](https://img.shields.io/badge/Tests-458%20Backend%20%2B%20160%20Frontend-2EA043)](.github/workflows/ci.yml)
-[![JaCoCo Line Coverage](https://img.shields.io/badge/JaCoCo%20Line-95.05%25-2EA043)](docs/se/03-TEST-PLAN-AND-REPORT.md)
+[![Tests](https://img.shields.io/badge/Tests-470%20Backend%20%2B%20160%20Frontend-2EA043)](.github/workflows/ci.yml)
+[![JaCoCo Line Coverage](https://img.shields.io/badge/JaCoCo%20Line-94.36%25-2EA043)](docs/se/03-TEST-PLAN-AND-REPORT.md)
 [![历史本机基准](https://img.shields.io/badge/Historical%20100K%20Pagination-P95%20%E2%86%9368%25-2EA043)](docs/benchmark.md)
 [![Docker Compose](https://img.shields.io/badge/Deploy-Docker%20Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 
@@ -92,7 +92,7 @@ flowchart LR
 
 | CI 作业 | 验证范围 | 实测结果 |
 | :--- | :--- | :--- |
-| **`Maven / MySQL`** | JDK 25 + 隔离 MySQL 8.4.11 容器全量单元/集成测试与 JaCoCo 覆盖率 | **458 / 458 通过**；行覆盖 **95.05%**（`1595/1678`） |
+| **`Maven / MySQL`** | JDK 25 + 隔离 MySQL 8.4.11 容器全量单元/集成测试与 JaCoCo 覆盖率 | **470 / 470 通过**；行覆盖 **94.36%**（`1657/1756`） |
 | **`Frontend / Checks`** | TypeScript 严格检查、ESLint（0 warnings）、Prettier、Vitest、静态禁外网校验与生产构建 | **160 / 160 通过**（0 错误 / 0 告警） |
 | **`Docker / Compose Smoke`** | 三容器构建、健康检查、学生登录、幂等建单、真实 PNG 附件落盘与管理员统计聚合 | **全链路端到端通过** |
 
