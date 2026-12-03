@@ -18,7 +18,9 @@ COPY --from=build --chown=app:app /workspace/target/fixcampus-0.0.1-SNAPSHOT.jar
 USER app
 EXPOSE 18080
 
-HEALTHCHECK --interval=5s --timeout=3s --start-period=15s --retries=20 \
-  CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/18080'
+HEALTHCHECK --interval=5s --timeout=10s --start-period=15s --retries=20 \
+  CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/18080 && \
+    printf "GET /actuator/health/readiness HTTP/1.1\r\nHost: 127.0.0.1:18080\r\nConnection: close\r\n\r\n" >&3 && \
+    IFS= read -r status <&3 && [[ "$status" == "HTTP/1.1 200 "* ]]'
 
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]

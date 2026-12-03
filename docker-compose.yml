@@ -27,6 +27,8 @@ services:
       TZ: Asia/Hong_Kong
       SPRING_PROFILES_ACTIVE: web-slice
       SERVER_ADDRESS: 0.0.0.0
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      FIXCAMPUS_PROXY_TRUSTED_IP: ${FIXCAMPUS_PROXY_IP:-10.249.250.2}
       FIXCAMPUS_PORT: "18080"
       FIXCAMPUS_DB_HOST: mysql
       FIXCAMPUS_DB_PORT: "3306"
@@ -52,8 +54,18 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    networks:
+      default:
+        ipv4_address: ${FIXCAMPUS_PROXY_IP:-10.249.250.2}
     ports:
       - "127.0.0.1:5173:80"
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${FIXCAMPUS_DOCKER_SUBNET:-10.249.250.0/24}
+          ip_range: ${FIXCAMPUS_DOCKER_IP_RANGE:-10.249.250.128/25}
 
 volumes:
   mysql_data:
