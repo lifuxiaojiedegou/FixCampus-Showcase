@@ -34,7 +34,6 @@ jobs:
       # before Hibernate validation, including the original SSR regression tests.
       SPRING_PROFILES_ACTIVE: web-slice
       FIXCAMPUS_WEB_ORIGIN: http://127.0.0.1:5173
-      FIXCAMPUS_COOKIE_SECURE: 'false' # Real HTTP tests use loopback only.
       FIXCAMPUS_DEMO_ENABLED: 'false'
       TZ: Asia/Hong_Kong
     services:
@@ -342,7 +341,8 @@ jobs:
           FIXCAMPUS_DEMO_WORKER_PASSWORD=$wrk_pw
           FIXCAMPUS_DEMO_STUDENT_PASSWORD=$stu_pw
           ENV
-          trap 'docker compose down -v || true; rm -f .env' EXIT
+          client_b=''
+          trap 'if [[ -n "$client_b" ]]; then docker rm -f "$client_b" >/dev/null || true; fi; docker compose down -v || true; rm -f .env' EXIT
           docker compose up -d --build --wait
           STU_PW="$stu_pw" ADM_PW="$adm_pw" python3 - <<'PY'
           import http.cookiejar, json, os, struct, time, urllib.error, urllib.request, uuid, zlib
@@ -399,3 +399,132 @@ jobs:
           assert st == 200 and stats["totalOrders"] == 1
           print("CI_DOCKER_SMOKE_PASS")
           PY
+
+          python3 -u - <<'PY'
+          import json, subprocess, time
+
+          def compose(*args, timeout=8):
+              return subprocess.check_output(["docker", "compose", *args], text=True, timeout=timeout).strip()
+
+          def probe(path, timeout=10):
+              response = compose("exec", "-T", "backend", "bash", "-ec", r'''
+                  exec 3<>/dev/tcp/127.0.0.1/18080
+                  printf 'GET %s HTTP/1.0\r\nHost: 127.0.0.1:18080\r\n\r\n' "$1" >&3
+                  cat <&3
+              ''', "probe", "/actuator" + path, timeout=timeout)
+              headers, _, body = response.partition("\n\n")
+              return int(headers.splitlines()[0].split()[1]), body
+
+          def wait_for_readiness(expected_code, expected_status):
+              deadline = time.monotonic() + 25
+              last_outcome = None
+              while (remaining := deadline - time.monotonic()) > 0:
+                  try:
+                      last_code, body = probe("/health/readiness", min(10, remaining))
+                  except subprocess.TimeoutExpired:
+                      last_outcome = "timeout"
+                      time.sleep(max(0, min(0.5, deadline - time.monotonic())))
+                      continue
+                  last_outcome = last_code
+                  if last_code == expected_code:
+                      assert json.loads(body) == {"status": expected_status}
+                      return
+                  assert last_code in (200, 503), f"Unexpected readiness HTTP {last_code}"
+                  time.sleep(max(0, min(0.5, deadline - time.monotonic())))
+              raise AssertionError(f"Expected readiness HTTP {expected_code}, last outcome was {last_outcome}")
+
+          def wait_for_mysql_healthy(timeout_sec=90):
+              deadline = time.monotonic() + timeout_sec
+              mysql_container = None
+              last_status = None
+              while (remaining := deadline - time.monotonic()) > 0:
+                  try:
+                      if not mysql_container:
+                          mysql_container = compose("ps", "-q", "mysql", timeout=min(10, remaining))
+                          if mysql_container:
+                              continue
+                          last_status = "mysql container ID not found"
+                      else:
+                          last_status = subprocess.check_output(
+                              ["docker", "inspect", "--format", "{{.State.Health.Status}}", mysql_container],
+                              text=True, timeout=min(10, remaining),
+                          ).strip()
+                  except subprocess.TimeoutExpired:
+                      last_status = "timeout"
+                  if last_status == "healthy":
+                      return
+                  time.sleep(max(0, min(1.0, deadline - time.monotonic())))
+              raise AssertionError(f"Expected mysql healthy within {timeout_sec}s, last status was {last_status}")
+
+          def backend_identity():
+              # The image runs Java as PID 1. Include its start time to detect a restart
+              # even if the container ID and PID are reused.
+              return (compose("ps", "-q", "backend"),
+                      compose("exec", "-T", "backend", "cat", "/proc/1/comm"),
+                      compose("exec", "-T", "backend", "awk", "{print $1, $22}", "/proc/1/stat"))
+
+          wait_for_readiness(200, "UP")
+          assert probe("/health/liveness")[0] == 200
+          assert probe("/health")[0] == 403
+          public_probe = subprocess.check_output([
+              "curl", "--silent", "--show-error", "--max-time", "5", "--output", "/dev/null",
+              "--write-out", "%{http_code} %{content_type}", "http://127.0.0.1:5173/actuator/health/readiness",
+          ], text=True)
+          assert public_probe.split()[:2] == ["404", "text/html"], public_probe
+          identity = backend_identity()
+          assert identity[0] and identity[1] == "java" and identity[2].startswith("1 "), identity
+
+          compose("stop", "mysql", timeout=30)
+          wait_for_readiness(503, "DOWN")
+          assert probe("/health/liveness")[0] == 200
+          compose("start", "mysql", timeout=30)
+          wait_for_mysql_healthy(90)
+          wait_for_readiness(200, "UP")
+          assert backend_identity() == identity
+          print("CI_DOCKER_READINESS_RECOVERY_PASS")
+          PY
+
+          check_login() {
+            "$@" <<'PY'
+          import http.cookiejar, json, os, sys, urllib.error, urllib.request
+
+          base = "http://web/api/v1/auth"
+          cookies = http.cookiejar.CookieJar()
+          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookies))
+          origin = {"Origin": "http://127.0.0.1:5173"}
+          with opener.open(urllib.request.Request(base + "/csrf", headers=origin), timeout=5) as response:
+              csrf = json.load(response)
+          assert any(cookie.name == "JSESSIONID" for cookie in cookies)
+          headers = {**origin, csrf["headerName"]: csrf["token"], "Content-Type": "application/json"}
+
+          def login(username, password, spoofed_ip):
+              request = urllib.request.Request(
+                  base + "/login", data=json.dumps({"username": username, "password": password}).encode(),
+                  headers={**headers, "X-Forwarded-For": spoofed_ip}, method="POST",
+              )
+              try:
+                  with opener.open(request, timeout=5) as response:
+                      return response.status, json.load(response), response.headers
+              except urllib.error.HTTPError as response:
+                  with response:
+                      return response.code, json.load(response), response.headers
+
+          if sys.argv[1] == "A":
+              for attempt in range(1, 31):
+                  status, body, _ = login("missing_user", "wrong-password", f"198.51.100.{attempt}")
+                  assert (status, body["code"]) == (401, "INVALID_CREDENTIALS"), (attempt, status)
+              status, body, response_headers = login("missing_user", "wrong-password", "198.51.100.99")
+              assert (status, body["code"]) == (429, "RATE_LIMITED"), status
+              assert int(response_headers["Retry-After"]) > 0
+          else:
+              status, body, _ = login("student01", os.environ["STU_PW"], "198.51.100.99")
+              assert status == 200 and body["role"] == "STUDENT", status
+          PY
+          }
+
+          network="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$(docker compose ps -q web)")"
+          # Reserve B's IP while A runs so Docker cannot recycle A's IP for B.
+          client_b="$(docker run --detach --rm --network "$network" python:3.12-alpine sleep 120)"
+          check_login docker run --rm -i --network "$network" python:3.12-alpine python - A
+          STU_PW="$stu_pw" check_login docker exec -i -e STU_PW "$client_b" python - B
+          printf '%s\n' CI_DOCKER_PROXY_RATE_LIMIT_PASS

@@ -4,13 +4,14 @@ spring:
   application:
     name: fixcampus
   datasource:
-    url: jdbc:mysql://${FIXCAMPUS_DB_HOST:127.0.0.1}:${FIXCAMPUS_DB_PORT:3306}/${FIXCAMPUS_DB_NAME:fixcampus_dev}?connectionTimeZone=Asia/Hong_Kong&characterEncoding=UTF-8
+    url: jdbc:mysql://${FIXCAMPUS_DB_HOST:127.0.0.1}:${FIXCAMPUS_DB_PORT:3306}/${FIXCAMPUS_DB_NAME:fixcampus_dev}?connectionTimeZone=Asia/Hong_Kong&characterEncoding=UTF-8&connectTimeout=2000&socketTimeout=6000
     username: ${FIXCAMPUS_DB_USERNAME}
     password: ${FIXCAMPUS_DB_PASSWORD}
     hikari:
       maximum-pool-size: 3
       minimum-idle: 0
       connection-timeout: 5000
+      validation-timeout: 2000
       initialization-fail-timeout: 5000
   jpa:
     open-in-view: false
@@ -40,6 +41,10 @@ fixcampus:
     root-redirect-to-app: false
   rate-limit:
     enabled: false
+  health:
+    db-timeout-ms: 3000
+  proxy:
+    trusted-ip: ${FIXCAMPUS_PROXY_TRUSTED_IP:}
   demo:
     enabled: ${FIXCAMPUS_DEMO_ENABLED:false}
     reset:
@@ -52,6 +57,7 @@ fixcampus:
 server:
   address: 127.0.0.1
   port: ${FIXCAMPUS_PORT:8080}
+  forward-headers-strategy: none
   error:
     include-message: never
     include-stacktrace: never
@@ -61,6 +67,23 @@ server:
       cookie:
         http-only: true
         same-site: lax
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      show-components: never
+      group:
+        readiness:
+          include: readinessState,db
+        liveness:
+          include: livenessState
 
 ---
 spring:
@@ -82,7 +105,7 @@ server:
     session:
       tracking-modes: cookie
       cookie:
-        secure: true
+        secure: ${FIXCAMPUS_COOKIE_SECURE:true}
         path: /
 
 fixcampus:
@@ -105,4 +128,4 @@ spring:
     activate:
       on-profile: "demo | prod"
   datasource:
-    url: jdbc:mysql://${FIXCAMPUS_DB_HOST:127.0.0.1}:${FIXCAMPUS_DB_PORT:3306}/${FIXCAMPUS_DB_NAME}?connectionTimeZone=Asia/Hong_Kong&characterEncoding=UTF-8
+    url: jdbc:mysql://${FIXCAMPUS_DB_HOST:127.0.0.1}:${FIXCAMPUS_DB_PORT:3306}/${FIXCAMPUS_DB_NAME}?connectionTimeZone=Asia/Hong_Kong&characterEncoding=UTF-8&connectTimeout=2000&socketTimeout=6000
